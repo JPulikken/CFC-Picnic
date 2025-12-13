@@ -44,9 +44,6 @@ export default function GuessFamilyBoard({ onHome }) {
   const [message, setMessage] = useState("");
   const [lastCheckResult, setLastCheckResult] = useState(null);
 
-  const longPressTimer = useRef(null);
-  useEffect(() => () => longPressTimer.current && clearTimeout(longPressTimer.current), []);
-
   /* ---------- DRAG ---------- */
   function onDragStart(e, id) {
     e.dataTransfer.setData("text/member-id", String(id));
@@ -96,21 +93,28 @@ export default function GuessFamilyBoard({ onHome }) {
   function revealAll() {
     setSelectedIds(familyMembers.map((m) => m.id));
     setMessage("Family revealed");
+    setLastCheckResult(null);
   }
 
-  /* ---------- STYLES ---------- */
-  const pageStyle = {
-    height: "100vh",
-    background: "linear-gradient(180deg,#fffaf3,#fff6ec)",
-    display: "flex",
-    flexDirection: "column",
-    fontFamily: "Inter, system-ui",
-    color: "#1f2937",
-  };
+  /* ---------- STATUS HELPER ---------- */
+  function getStatus(id) {
+    if (!lastCheckResult) return null;
+    if (lastCheckResult.correct.includes(id)) return "correct";
+    if (lastCheckResult.wrong.includes(id)) return "wrong";
+    return null;
+  }
 
   /* ---------- RENDER ---------- */
   return (
-    <div style={pageStyle}>
+    <div
+      style={{
+        height: "100vh",
+        background: "linear-gradient(180deg,#fffaf3,#fff6ec)",
+        display: "flex",
+        flexDirection: "column",
+        fontFamily: "Inter, system-ui",
+      }}
+    >
       {/* HEADER */}
       <header
         style={{
@@ -119,20 +123,20 @@ export default function GuessFamilyBoard({ onHome }) {
           display: "flex",
           justifyContent: "space-between",
           alignItems: "center",
-          borderBottom: "1px solid rgba(96,94,30,0.04)",
+          borderBottom: "1px solid rgba(0,0,0,0.05)",
         }}
       >
-        <div style={{ display: "flex", alignItems: "center", gap: 12 }}>
+        <div style={{ display: "flex", gap: 12, alignItems: "center" }}>
           <div
             onClick={onHome}
             style={{
               width: 46,
               height: 46,
-              borderRadius: 999,
+              borderRadius: "50%",
               background: "linear-gradient(180deg,#f59e0b,#f97316)",
               display: "flex",
-              alignItems: "center",
               justifyContent: "center",
+              alignItems: "center",
               color: "#fff",
               fontWeight: 900,
               cursor: "pointer",
@@ -140,9 +144,8 @@ export default function GuessFamilyBoard({ onHome }) {
           >
             ⛪
           </div>
-
           <div>
-            <div style={{ fontWeight: 900, fontSize: 18 }}>Guess the Family</div>
+            <div style={{ fontWeight: 900 }}>Guess the Family</div>
             <div style={{ fontSize: 12, color: "#6b7280" }}>
               Drag & drop photos to form a family
             </div>
@@ -150,46 +153,66 @@ export default function GuessFamilyBoard({ onHome }) {
         </div>
 
         <div style={{ textAlign: "right" }}>
-          <div style={{ fontSize: 12, color: "#6b7280" }}>Target family</div>
+          <div style={{ fontSize: 12, color: "#6b7280" }}>Target Family</div>
           <div style={{ fontWeight: 900 }}>{targetFamily}</div>
         </div>
       </header>
 
       {/* BODY */}
-      <div style={{ flex: 1, display: "flex", gap: 24, padding: "16px 22px" }}>
+      <div style={{ flex: 1, display: "flex", gap: 24, padding: 22 }}>
         {/* LEFT */}
-        <div style={{ flex: 1, display: "flex", flexDirection: "column", gap: 16 }}>
+        <div style={{ flex: 1 }}>
           {/* DROP ZONE */}
           <div
             onDragOver={onDragOverField}
             onDrop={onDropToField}
             style={{
-              height: 110,
+              minHeight: 110,
+              border: "2px dashed rgba(159,120,60,0.3)",
               borderRadius: 12,
-              border: "2px dashed rgba(159,120,60,0.25)",
-              background: "#fffaf0",
               padding: 12,
               display: "flex",
-              alignItems: "center",
-              gap: 10,
+              gap: 12,
+              background: "#fffaf0",
             }}
           >
-            {selectedIds.length === 0 && (
-              <div style={{ color: "#6b7280", fontWeight: 700 }}>
-                Drop photos here
-              </div>
-            )}
             {selectedIds.map((id) => {
               const m = gridMembers.find((x) => x.id === id);
+              const status = getStatus(id);
+
               return (
                 <div key={id} style={{ position: "relative" }}>
+                  {/* ICON OVERLAY */}
+                  {status && (
+                    <div
+                      style={{
+                        position: "absolute",
+                        inset: 0,
+                        background:
+                          status === "correct"
+                            ? "rgba(16,185,129,0.85)"
+                            : "rgba(239,68,68,0.85)",
+                        borderRadius: 8,
+                        display: "flex",
+                        alignItems: "center",
+                        justifyContent: "center",
+                        fontSize: 40,
+                        fontWeight: 900,
+                        color: "#fff",
+                        zIndex: 2,
+                      }}
+                    >
+                      {status === "correct" ? "✔" : "✖"}
+                    </div>
+                  )}
+
                   <div
                     onClick={() => revealName(id)}
                     style={{
-                      width: 88,
-                      height: 66,
-                      borderRadius: 8,
+                      width: 90,
+                      height: 70,
                       background: "#fff",
+                      borderRadius: 8,
                       display: "flex",
                       alignItems: "center",
                       justifyContent: "center",
@@ -200,10 +223,15 @@ export default function GuessFamilyBoard({ onHome }) {
                       <img
                         src={m.img}
                         alt={m.name}
-                        style={{ width: "100%", height: "100%", objectFit: "cover" }}
+                        style={{
+                          width: "100%",
+                          height: "100%",
+                          objectFit: "cover",
+                          borderRadius: 8,
+                        }}
                       />
                     ) : (
-                      <div style={{ color: "#6b7280" }}>{m?.name}</div>
+                      m?.name
                     )}
                   </div>
 
@@ -213,9 +241,8 @@ export default function GuessFamilyBoard({ onHome }) {
                       position: "absolute",
                       top: -6,
                       right: -6,
-                      borderRadius: 999,
+                      borderRadius: "50%",
                       border: "none",
-                      background: "#fff",
                       cursor: "pointer",
                     }}
                   >
@@ -226,14 +253,13 @@ export default function GuessFamilyBoard({ onHome }) {
             })}
           </div>
 
-          {/* 4 × 3 GRID */}
+          {/* GRID */}
           <div
             style={{
-              flex: 1,
+              marginTop: 20,
               display: "grid",
-              gridTemplateColumns: "repeat(4, 1fr)",
-              gridTemplateRows: "repeat(3, 1fr)",
-              gap: 20,
+              gridTemplateColumns: "repeat(4,1fr)",
+              gap: 16,
             }}
           >
             {gridMembers.map((m) => (
@@ -241,65 +267,50 @@ export default function GuessFamilyBoard({ onHome }) {
                 key={m.id}
                 draggable={!selectedIds.includes(m.id)}
                 onDragStart={(e) => onDragStart(e, m.id)}
-                onClick={() => revealName(m.id)}
                 style={{
                   background: "#fff",
                   borderRadius: 12,
                   padding: 10,
-                  display: "flex",
-                  flexDirection: "column",
-                  justifyContent: "space-between",
                   cursor: "grab",
                 }}
               >
-                {m.img ? (
-                  <img
-                    src={m.img}
-                    alt={m.name}
-                    style={{
-                      width: "100%",
-                      height: 84,
-                      objectFit: "cover",
-                      borderRadius: 8,
-                    }}
-                  />
-                ) : (
-                  <div
-                    style={{
-                      height: 84,
-                      display: "flex",
-                      alignItems: "center",
-                      justifyContent: "center",
-                      color: "#6b7280",
-                    }}
-                  >
-                    {m.name}
-                  </div>
-                )}
-
+                <div
+                  style={{
+                    height: 80,
+                    display: "flex",
+                    alignItems: "center",
+                    justifyContent: "center",
+                    color: "#6b7280",
+                  }}
+                >
+                  {m.img ? (
+                    <img
+                      src={m.img}
+                      alt={m.name}
+                      style={{ width: "100%", height: "100%", objectFit: "cover" }}
+                    />
+                  ) : (
+                    m.name
+                  )}
+                </div>
                 <div style={{ fontWeight: 800, fontSize: 13 }}>
                   {m.name.split(" ")[0]}
                 </div>
-
-                {revealedNameId === m.id && (
-                  <div style={{ fontSize: 12, fontWeight: 800 }}>
-                    {m.name}
-                  </div>
-                )}
               </div>
             ))}
           </div>
         </div>
 
         {/* RIGHT */}
-        <aside style={{ width: 280, display: "flex", flexDirection: "column", gap: 12 }}>
+        <aside style={{ width: 260 }}>
           <button
             onClick={checkFamily}
             style={{
+              width: "100%",
+              padding: 12,
               background: "linear-gradient(90deg,#f59e0b,#f97316)",
               color: "#fff",
               border: "none",
-              padding: "12px",
               borderRadius: 12,
               fontWeight: 900,
               cursor: "pointer",
@@ -311,21 +322,25 @@ export default function GuessFamilyBoard({ onHome }) {
           <button
             onClick={revealAll}
             style={{
+              marginTop: 10,
+              width: "100%",
+              padding: 12,
               background: "#fff",
-              border: "1px solid rgba(96,94,30,0.06)",
-              padding: "12px",
               borderRadius: 12,
-              cursor: "pointer",
+              border: "1px solid rgba(0,0,0,0.1)",
             }}
           >
             Reveal
           </button>
 
-          <div style={{ fontWeight: 800 }}>Attempts left: {attemptsLeft}</div>
+          <div style={{ marginTop: 12, fontWeight: 800 }}>
+            Attempts left: {attemptsLeft}
+          </div>
 
           {message && (
             <div
               style={{
+                marginTop: 10,
                 fontWeight: 800,
                 color: message.includes("Correct") ? "#10b981" : "#ef4444",
               }}
