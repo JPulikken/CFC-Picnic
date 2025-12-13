@@ -27,7 +27,7 @@ function ensureLength(arr, n) {
 /* ---------- Component ---------- */
 export default function MatchMember({ onHome }) {
   /* -------- STATE -------- */
-  const [genderFilter, setGenderFilter] = useState("male"); // male | female
+  const [genderFilter, setGenderFilter] = useState("male");
   const [errors, setErrors] = useState(0);
   const [revealAll, setRevealAll] = useState(false);
   const [wrongMarks, setWrongMarks] = useState({});
@@ -51,7 +51,7 @@ export default function MatchMember({ onHome }) {
     () => Object.fromEntries(gridMembers.map((m) => [m.id, null]))
   );
 
-  /* reset game when toggle changes */
+  /* -------- RESET ON TOGGLE -------- */
   useEffect(() => {
     setLabelPool(initialLabels);
     setAssignments(Object.fromEntries(gridMembers.map((m) => [m.id, null])));
@@ -115,6 +115,12 @@ export default function MatchMember({ onHome }) {
     setRevealAll(true);
   }
 
+  /* -------- HELPERS -------- */
+  function isCorrectAssignment(photoId) {
+    const assigned = assignments[photoId];
+    return assigned && assigned.id === photoId;
+  }
+
   /* -------- LAYOUT -------- */
   const headerHeight = 110;
   const gridGap = 28;
@@ -150,10 +156,8 @@ export default function MatchMember({ onHome }) {
       >
         {/* LEFT */}
         <div style={{ display: "flex", alignItems: "center", gap: 16 }}>
-          {/* HOME */}
           <div
             onClick={onHome}
-            title="Go to Home"
             style={{
               width: 52,
               height: 52,
@@ -165,13 +169,11 @@ export default function MatchMember({ onHome }) {
               color: "#fff",
               fontWeight: 900,
               cursor: "pointer",
-              boxShadow: "0 12px 30px rgba(249,115,22,0.12)",
             }}
           >
             ⛪
           </div>
 
-          {/* TITLE */}
           <div>
             <div style={{ fontWeight: 900, fontSize: 18 }}>
               Church Picnic Games
@@ -181,7 +183,7 @@ export default function MatchMember({ onHome }) {
             </div>
           </div>
 
-          {/* GENDER TOGGLE */}
+          {/* TOGGLE */}
           <div
             style={{
               display: "flex",
@@ -192,48 +194,29 @@ export default function MatchMember({ onHome }) {
               minWidth: 260,
             }}
           >
-            <button
-              onClick={() => setGenderFilter("male")}
-              style={{
-                flex: 1,
-                padding: "10px 16px",
-                borderRadius: 999,
-                border: "none",
-                cursor: "pointer",
-                fontWeight: 900,
-                fontSize: 16,
-                background:
-                  genderFilter === "male" ? "#f59e0b" : "transparent",
-                color:
-                  genderFilter === "male" ? "#3b2f1a" : "#8a6b47",
-              }}
-            >
-              Brothers
-            </button>
-
-            <button
-              onClick={() => setGenderFilter("female")}
-              style={{
-                flex: 1,
-                padding: "10px 16px",
-                borderRadius: 999,
-                border: "none",
-                cursor: "pointer",
-                fontWeight: 900,
-                fontSize: 16,
-                background:
-                  genderFilter === "female" ? "#f59e0b" : "transparent",
-                color:
-                  genderFilter === "female" ? "#3b2f1a" : "#8a6b47",
-              }}
-            >
-              Sisters
-            </button>
+            {["male", "female"].map((g) => (
+              <button
+                key={g}
+                onClick={() => setGenderFilter(g)}
+                style={{
+                  flex: 1,
+                  padding: "10px 16px",
+                  borderRadius: 999,
+                  border: "none",
+                  cursor: "pointer",
+                  fontWeight: 900,
+                  background:
+                    genderFilter === g ? "#f59e0b" : "transparent",
+                }}
+              >
+                {g === "male" ? "Brothers" : "Sisters"}
+              </button>
+            ))}
           </div>
         </div>
 
         {/* RIGHT */}
-        <div style={{ display: "flex", gap: 16, alignItems: "center" }}>
+        <div style={{ display: "flex", gap: 16 }}>
           <div style={{ textAlign: "center" }}>
             <div style={{ fontSize: 11, color: "#6b7280" }}>Errors</div>
             <div style={{ fontWeight: 900, color: "#ef4444" }}>{errors}</div>
@@ -255,7 +238,6 @@ export default function MatchMember({ onHome }) {
               padding: "8px 12px",
               borderRadius: 10,
               fontWeight: 900,
-              cursor: "pointer",
             }}
           >
             End (Reveal)
@@ -264,14 +246,7 @@ export default function MatchMember({ onHome }) {
       </header>
 
       {/* BODY */}
-      <div
-        style={{
-          flex: 1,
-          display: "flex",
-          gap: 32,
-          padding: "10px 20px",
-        }}
-      >
+      <div style={{ flex: 1, display: "flex", gap: 32, padding: 20 }}>
         {/* GRID */}
         <section
           style={{
@@ -285,6 +260,7 @@ export default function MatchMember({ onHome }) {
           {gridMembers.map((m) => {
             const assigned = assignments[m.id];
             const wrong = wrongMarks[m.id];
+            const correct = isCorrectAssignment(m.id);
 
             return (
               <div
@@ -298,6 +274,7 @@ export default function MatchMember({ onHome }) {
                   position: "relative",
                 }}
               >
+                {/* PHOTO */}
                 <div
                   style={{
                     height: "65%",
@@ -324,29 +301,41 @@ export default function MatchMember({ onHome }) {
                   )}
                 </div>
 
+                {/* PILL */}
                 <div style={{ marginTop: 8, textAlign: "center" }}>
                   {assigned ? (
                     <div
                       style={{
-                        background: "#fde6c8",
-                        padding: "6px 10px",
+                        background: correct ? "#dcfce7" : "#fde6c8",
+                        color: correct ? "#166534" : "#1f2937",
+                        padding: "6px 12px",
                         borderRadius: 999,
-                        fontWeight: 800,
+                        fontWeight: 900,
                         fontSize: 13,
+                        display: "inline-flex",
+                        alignItems: "center",
+                        gap: 6,
+                        border: correct
+                          ? "1px solid #22c55e"
+                          : "1px solid transparent",
                       }}
                     >
                       {assigned.name}
-                      <button
-                        onClick={() => unassign(m.id)}
-                        style={{
-                          marginLeft: 8,
-                          border: "none",
-                          background: "transparent",
-                          cursor: "pointer",
-                        }}
-                      >
-                        ✕
-                      </button>
+                      {correct && <span>✔</span>}
+                      {!revealAll && (
+                        <button
+                          onClick={() => unassign(m.id)}
+                          style={{
+                            marginLeft: 6,
+                            border: "none",
+                            background: "transparent",
+                            cursor: "pointer",
+                            fontWeight: 900,
+                          }}
+                        >
+                          ✕
+                        </button>
+                      )}
                     </div>
                   ) : (
                     <div
@@ -354,7 +343,7 @@ export default function MatchMember({ onHome }) {
                         fontSize: 13,
                         color: "#6b7280",
                         background: "#fff7ed",
-                        padding: "6px 10px",
+                        padding: "6px 12px",
                         borderRadius: 999,
                       }}
                     >
@@ -363,6 +352,7 @@ export default function MatchMember({ onHome }) {
                   )}
                 </div>
 
+                {/* WRONG OVERLAY */}
                 {wrong && (
                   <div
                     style={{
@@ -380,6 +370,7 @@ export default function MatchMember({ onHome }) {
                   </div>
                 )}
 
+                {/* REVEAL */}
                 {revealAll && (
                   <div
                     style={{
