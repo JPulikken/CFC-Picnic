@@ -1,318 +1,451 @@
-// src/pages/MatchMember.jsx
-import React, { useState, useEffect, useRef, useCallback } from "react";
+import React, { useMemo, useState, useRef, useEffect } from "react";
 import members from "/src/data/mockMembers.js";
-import { calculateScore } from "../utils/scoring";
 
-const TOTAL_ROUNDS = 20;     // questions per session
-const ROUND_TIME = 20;       // seconds per question
-const NEXT_DELAY_MS = 900;   // delay before moving to next after correct
-const FINAL_REDIRECT_MS = 1500; // delay before redirecting to landing after final round
-
-/* --------------------------
-   Helpers (defined first)
-   -------------------------- */
-
+/* ---------- helpers ---------- */
 function shuffle(arr) {
   return [...arr].sort(() => Math.random() - 0.5);
 }
 
-function buildOptions(target) {
-  const others = members.filter((m) => m.id !== target.id);
-  const picked = shuffle(others).slice(0, 3);
-  return shuffle([target, ...picked]);
+function ensureLength(arr, n) {
+  if (!arr || arr.length === 0) {
+    return Array.from({ length: n }, (_, i) => ({
+      id: 1000 + i,
+      name: `Person ${i + 1}`,
+      gender: i % 2 === 0 ? "male" : "female",
+      img: "",
+    }));
+  }
+  const out = [];
+  let idx = 0;
+  while (out.length < n) {
+    out.push({ ...arr[idx % arr.length] });
+    idx++;
+  }
+  return out.slice(0, n);
 }
 
-/* --------------------------
-   Component
-   -------------------------- */
-export default function MatchMember() {
-  // create initial shuffled pool once (lazy initializer)
-  const [initialPool] = useState(() => shuffle(members));
-  const poolRef = useRef(initialPool);
-  const poolIndexRef = useRef(0);
+/* ---------- Component ---------- */
+export default function MatchMember({ onHome }) {
+  /* -------- STATE -------- */
+  const [genderFilter, setGenderFilter] = useState("male"); // male | female
+  const [errors, setErrors] = useState(0);
+  const [revealAll, setRevealAll] = useState(false);
+  const [wrongMarks, setWrongMarks] = useState({});
+  const wrongTimersRef = useRef({});
 
-  // initial target uses initialPool[0] — NO ref access during render
-  const initialTarget = initialPool[0];
+  /* -------- FILTERED MEMBERS -------- */
+  const gridMembers = useMemo(() => {
+    const filtered = members.filter(
+      (m) => m.gender === (genderFilter === "male" ? "male" : "female")
+    );
+    return shuffle(ensureLength(filtered, 12));
+  }, [genderFilter]);
 
-  // round & score
-  const [round, setRound] = useState(1);
-  const [score, setScore] = useState(0);
-
-  // current shown member + options
-  const [target, setTarget] = useState(initialTarget);
-  const [choices, setChoices] = useState(() => buildOptions(initialTarget));
-
-  // UI state
-  const [message, setMessage] = useState("");
-  const [, setAttempts] = useState(0);
-  const [locked, setLocked] = useState(false);
-  const [showHint, setShowHint] = useState(false);
-
-  // timer refs/state
-  const [secondsLeft, setSecondsLeft] = useState(ROUND_TIME);
-  const intervalRef = useRef(null);
-  const timeoutRef = useRef(null);
-  const mountedRef = useRef(true);
-
-  /* nextTargetFromPool uses refs but only invoked in callbacks/effects */
-  const nextTargetFromPool = useCallback(() => {
-    poolIndexRef.current += 1;
-    if (poolIndexRef.current >= poolRef.current.length) {
-      poolRef.current = shuffle(members);
-      poolIndexRef.current = 0;
-    }
-    return poolRef.current[poolIndexRef.current];
-  }, []);
-
-  /* startNewRound */
-  const startNewRound = useCallback(
-    (advanceRound = true) => {
-      if (advanceRound) setRound((r) => Math.min(TOTAL_ROUNDS, r + 1));
-      setAttempts(0);
-      setMessage("");
-      setLocked(false);
-      setShowHint(false);
-
-      const newTarget = nextTargetFromPool();
-      setTarget(newTarget);
-      setChoices(buildOptions(newTarget));
-      setSecondsLeft(ROUND_TIME);
-    },
-    [nextTargetFromPool]
+  const initialLabels = useMemo(
+    () => shuffle(gridMembers.map((m) => ({ id: m.id, name: m.name }))),
+    [gridMembers]
   );
 
-  /* onTimeUp - declared before timer effect */
-  const onTimeUp = useCallback(() => {
-    if (!mountedRef.current) return;
-    setMessage("Time's up — moving to next member");
-    setLocked(true);
+  const [labelPool, setLabelPool] = useState(initialLabels);
+  const [assignments, setAssignments] = useState(
+    () => Object.fromEntries(gridMembers.map((m) => [m.id, null]))
+  );
 
-    timeoutRef.current = setTimeout(() => {
-      if (round >= TOTAL_ROUNDS) {
-        // final round reached -> finish and redirect
-        setMessage("Session complete 🎉");
-        // delay then redirect to landing page
-        timeoutRef.current = setTimeout(() => {
-          window.location.href = "/";
-        }, FINAL_REDIRECT_MS);
-      } else {
-        startNewRound(true);
-      }
-      timeoutRef.current = null;
-    }, 800);
-  }, [round, startNewRound]);
-
-  /* mount/unmount lifecycle cleanup */
+  /* reset game when toggle changes */
   useEffect(() => {
-    mountedRef.current = true;
+    setLabelPool(initialLabels);
+    setAssignments(Object.fromEntries(gridMembers.map((m) => [m.id, null])));
+    setErrors(0);
+    setRevealAll(false);
+    setWrongMarks({});
+  }, [initialLabels, gridMembers]);
+
+  useEffect(() => {
     return () => {
-      mountedRef.current = false;
-      if (intervalRef.current) clearInterval(intervalRef.current);
-      if (timeoutRef.current) clearTimeout(timeoutRef.current);
+      Object.values(wrongTimersRef.current).forEach(clearTimeout);
+      wrongTimersRef.current = {};
     };
   }, []);
 
-  /* timer effect - resets when 'target' changes */
-  useEffect(() => {
-    if (intervalRef.current) {
-      clearInterval(intervalRef.current);
-      intervalRef.current = null;
+  const namedCount = Object.values(assignments).filter(Boolean).length;
+
+  /* -------- DRAG LOGIC -------- */
+  function onDragOverPhoto(e) {
+    e.preventDefault();
+  }
+
+  function onDropOnPhoto(e, photo) {
+    e.preventDefault();
+    const raw = e.dataTransfer.getData("application/json");
+    if (!raw || assignments[photo.id]) return;
+
+    const label = JSON.parse(raw);
+
+    if (label.id === photo.id) {
+      setAssignments((p) => ({ ...p, [photo.id]: label }));
+      setLabelPool((p) => p.filter((l) => l.id !== label.id));
+    } else {
+      setErrors((c) => c + 1);
+      setWrongMarks((p) => ({ ...p, [photo.id]: true }));
+      clearTimeout(wrongTimersRef.current[photo.id]);
+      wrongTimersRef.current[photo.id] = setTimeout(() => {
+        setWrongMarks((p) => {
+          const cp = { ...p };
+          delete cp[photo.id];
+          return cp;
+        });
+      }, 900);
     }
+  }
 
-    intervalRef.current = setInterval(() => {
-      setSecondsLeft((s) => {
-        if (s <= 1) {
-          clearInterval(intervalRef.current);
-          intervalRef.current = null;
-          onTimeUp(); // safe: declared above
-          return 0;
-        }
-        return s - 1;
-      });
-    }, 1000);
+  function unassign(photoId) {
+    const assigned = assignments[photoId];
+    if (!assigned) return;
+    setAssignments((p) => ({ ...p, [photoId]: null }));
+    setLabelPool((p) => shuffle([assigned, ...p]));
+  }
 
-    return () => {
-      if (intervalRef.current) {
-        clearInterval(intervalRef.current);
-        intervalRef.current = null;
-      }
-    };
-  }, [target, onTimeUp]);
-
-  /* handleChoice - uses functional setAttempts to avoid stale reads */
-  function handleChoice(choice) {
-    if (locked) return;
-    setLocked(true);
-
-    setAttempts((prevAttempts) => {
-      const nextAttempts = prevAttempts + 1;
-      const correct = choice.id === target.id;
-
-      if (correct) {
-        const earned = calculateScore("medium", nextAttempts);
-        setScore((s) => s + earned);
-        setMessage(`Correct! +${earned} pts`);
-
-        timeoutRef.current = setTimeout(() => {
-          if (round >= TOTAL_ROUNDS) {
-            // final round finished -> show message and redirect
-            setMessage("Session complete 🎉");
-            timeoutRef.current = setTimeout(() => {
-              window.location.href = "/";
-            }, FINAL_REDIRECT_MS);
-          } else {
-            startNewRound(true);
-          }
-          timeoutRef.current = null;
-        }, NEXT_DELAY_MS);
-      } else {
-        setMessage("Wrong — try again");
-        // unlock quickly so the user can try again
-        timeoutRef.current = setTimeout(() => {
-          if (mountedRef.current) setLocked(false);
-          timeoutRef.current = null;
-        }, 600);
-      }
-
-      return nextAttempts;
+  function handleEnd() {
+    const filled = { ...assignments };
+    gridMembers.forEach((m) => {
+      if (!filled[m.id]) filled[m.id] = { id: m.id, name: m.name };
     });
+    setAssignments(filled);
+    setLabelPool([]);
+    setRevealAll(true);
   }
 
-  /* skip / hint handlers */
-  function handleSkip() {
-    if (locked) return;
-    setMessage("Skipped");
-    setLocked(true);
-    timeoutRef.current = setTimeout(() => {
-      if (round >= TOTAL_ROUNDS) {
-        setMessage("Session complete 🎉");
-        timeoutRef.current = setTimeout(() => {
-          window.location.href = "/";
-        }, FINAL_REDIRECT_MS);
-      } else {
-        startNewRound(true);
-      }
-      timeoutRef.current = null;
-    }, 300);
-  }
+  /* -------- LAYOUT -------- */
+  const headerHeight = 110;
+  const gridGap = 28;
+  const rows = 3;
 
-  function handleHint() {
-    if (locked) return;
-    setShowHint(true);
-    setScore((s) => Math.max(0, s - 50));
-    setMessage("Hint used (-50pts)");
-  }
+  const rowHeightCalc = `calc((100vh - ${headerHeight}px - ${
+    (rows - 1) * gridGap
+  }px - 40px) / ${rows})`;
 
-  /* derived UI values */
-  const progressPercent = Math.round(((round - 1) / TOTAL_ROUNDS) * 100);
-  const R = 28;
-  const C = 2 * Math.PI * R;
-  const timerFraction = secondsLeft / ROUND_TIME;
-  const strokeDashoffset = Math.max(0, C * (1 - timerFraction));
+  const pageStyle = {
+    height: "100vh",
+    overflow: "hidden",
+    background: "linear-gradient(180deg,#fffaf3,#fff6ec)",
+    fontFamily: "Inter, system-ui",
+    display: "flex",
+    flexDirection: "column",
+    color: "#1f2937",
+  };
 
-  /* RENDER */
+  /* -------- RENDER -------- */
   return (
-    <div className="match-page">
-      <div className="match-top">
-        <div className="match-brand-left">
-          <div className="brand small">Church Picnic</div>
-        </div>
+    <div style={pageStyle}>
+      {/* HEADER */}
+      <header
+        style={{
+          height: headerHeight,
+          display: "flex",
+          alignItems: "center",
+          justifyContent: "space-between",
+          padding: "12px 20px",
+          borderBottom: "1px solid rgba(96,94,30,0.04)",
+        }}
+      >
+        {/* LEFT */}
+        <div style={{ display: "flex", alignItems: "center", gap: 16 }}>
+          {/* HOME */}
+          <div
+            onClick={onHome}
+            title="Go to Home"
+            style={{
+              width: 52,
+              height: 52,
+              borderRadius: 999,
+              background: "linear-gradient(180deg,#f59e0b,#f97316)",
+              display: "flex",
+              alignItems: "center",
+              justifyContent: "center",
+              color: "#fff",
+              fontWeight: 900,
+              cursor: "pointer",
+              boxShadow: "0 12px 30px rgba(249,115,22,0.12)",
+            }}
+          >
+            ⛪
+          </div>
 
-        <div className="match-controls center">
-          <div className="mode-pill">
-            <button className="mode-active">Match Member</button>
-            <button>Guess Family</button>
+          {/* TITLE */}
+          <div>
+            <div style={{ fontWeight: 900, fontSize: 18 }}>
+              Church Picnic Games
+            </div>
+            <div style={{ fontSize: 12, color: "#6b7280" }}>
+              Drag-to-Name — single round
+            </div>
+          </div>
+
+          {/* GENDER TOGGLE */}
+          <div
+            style={{
+              display: "flex",
+              background: "#e6c39a",
+              borderRadius: 999,
+              padding: 4,
+              marginLeft: 24,
+              minWidth: 260,
+            }}
+          >
+            <button
+              onClick={() => setGenderFilter("male")}
+              style={{
+                flex: 1,
+                padding: "10px 16px",
+                borderRadius: 999,
+                border: "none",
+                cursor: "pointer",
+                fontWeight: 900,
+                fontSize: 16,
+                background:
+                  genderFilter === "male" ? "#f59e0b" : "transparent",
+                color:
+                  genderFilter === "male" ? "#3b2f1a" : "#8a6b47",
+              }}
+            >
+              Brothers
+            </button>
+
+            <button
+              onClick={() => setGenderFilter("female")}
+              style={{
+                flex: 1,
+                padding: "10px 16px",
+                borderRadius: 999,
+                border: "none",
+                cursor: "pointer",
+                fontWeight: 900,
+                fontSize: 16,
+                background:
+                  genderFilter === "female" ? "#f59e0b" : "transparent",
+                color:
+                  genderFilter === "female" ? "#3b2f1a" : "#8a6b47",
+              }}
+            >
+              Sisters
+            </button>
           </div>
         </div>
 
-        <div className="match-actions-right">
-          <button className="btn-quit">Quit Game</button>
+        {/* RIGHT */}
+        <div style={{ display: "flex", gap: 16, alignItems: "center" }}>
+          <div style={{ textAlign: "center" }}>
+            <div style={{ fontSize: 11, color: "#6b7280" }}>Errors</div>
+            <div style={{ fontWeight: 900, color: "#ef4444" }}>{errors}</div>
+          </div>
+
+          <div style={{ textAlign: "center" }}>
+            <div style={{ fontSize: 11, color: "#6b7280" }}>Named</div>
+            <div style={{ fontWeight: 900 }}>
+              {namedCount} / {gridMembers.length}
+            </div>
+          </div>
+
+          <button
+            onClick={handleEnd}
+            style={{
+              background: "linear-gradient(90deg,#ef6b61,#ff7a7a)",
+              color: "#fff",
+              border: "none",
+              padding: "8px 12px",
+              borderRadius: 10,
+              fontWeight: 900,
+              cursor: "pointer",
+            }}
+          >
+            End (Reveal)
+          </button>
         </div>
-      </div>
+      </header>
 
-      <div className="match-content">
-        <aside className="left-panel">
-          <div className="progress-row">
-            <div className="progress-label">PROGRESS</div>
-            <div className="progress-count">{Math.min(round, TOTAL_ROUNDS)} / {TOTAL_ROUNDS}</div>
-          </div>
-          <div className="progress-bar">
-            <div className="progress-bar-inner" style={{ width: `${progressPercent}%` }} />
-          </div>
+      {/* BODY */}
+      <div
+        style={{
+          flex: 1,
+          display: "flex",
+          gap: 32,
+          padding: "10px 20px",
+        }}
+      >
+        {/* GRID */}
+        <section
+          style={{
+            width: "68%",
+            display: "grid",
+            gridTemplateColumns: "repeat(4,1fr)",
+            gridTemplateRows: `repeat(${rows}, ${rowHeightCalc})`,
+            gap: gridGap,
+          }}
+        >
+          {gridMembers.map((m) => {
+            const assigned = assignments[m.id];
+            const wrong = wrongMarks[m.id];
 
-          <div className="image-wrap">
-            <img src={target?.img} alt={target?.name} className="member-photo" />
+            return (
+              <div
+                key={m.id}
+                onDragOver={onDragOverPhoto}
+                onDrop={(e) => onDropOnPhoto(e, m)}
+                style={{
+                  background: "#fff",
+                  borderRadius: 12,
+                  padding: 10,
+                  position: "relative",
+                }}
+              >
+                <div
+                  style={{
+                    height: "65%",
+                    borderRadius: 10,
+                    background: "#f8f6f3",
+                    display: "flex",
+                    alignItems: "center",
+                    justifyContent: "center",
+                  }}
+                >
+                  {m.img ? (
+                    <img
+                      src={m.img}
+                      alt={m.name}
+                      style={{
+                        width: "100%",
+                        height: "100%",
+                        objectFit: "cover",
+                        borderRadius: 10,
+                      }}
+                    />
+                  ) : (
+                    <div style={{ color: "#6b7280" }}>{m.name}</div>
+                  )}
+                </div>
+
+                <div style={{ marginTop: 8, textAlign: "center" }}>
+                  {assigned ? (
+                    <div
+                      style={{
+                        background: "#fde6c8",
+                        padding: "6px 10px",
+                        borderRadius: 999,
+                        fontWeight: 800,
+                        fontSize: 13,
+                      }}
+                    >
+                      {assigned.name}
+                      <button
+                        onClick={() => unassign(m.id)}
+                        style={{
+                          marginLeft: 8,
+                          border: "none",
+                          background: "transparent",
+                          cursor: "pointer",
+                        }}
+                      >
+                        ✕
+                      </button>
+                    </div>
+                  ) : (
+                    <div
+                      style={{
+                        fontSize: 13,
+                        color: "#6b7280",
+                        background: "#fff7ed",
+                        padding: "6px 10px",
+                        borderRadius: 999,
+                      }}
+                    >
+                      Drop name here
+                    </div>
+                  )}
+                </div>
+
+                {wrong && (
+                  <div
+                    style={{
+                      position: "absolute",
+                      inset: 0,
+                      display: "flex",
+                      alignItems: "center",
+                      justifyContent: "center",
+                      fontSize: 28,
+                      color: "#ef4444",
+                      fontWeight: 900,
+                    }}
+                  >
+                    ✕
+                  </div>
+                )}
+
+                {revealAll && (
+                  <div
+                    style={{
+                      position: "absolute",
+                      bottom: 6,
+                      left: 6,
+                      right: 6,
+                      background: "#fff",
+                      padding: 6,
+                      borderRadius: 6,
+                      fontSize: 12,
+                      fontWeight: 900,
+                      textAlign: "center",
+                    }}
+                  >
+                    {m.name}
+                  </div>
+                )}
+              </div>
+            );
+          })}
+        </section>
+
+        {/* NAME POOL */}
+        <aside style={{ width: "32%" }}>
+          <div
+            style={{
+              background: "#fff",
+              padding: 12,
+              borderRadius: 12,
+              height: "100%",
+            }}
+          >
+            <div
+              style={{
+                display: "grid",
+                gridTemplateColumns: "1fr 1fr",
+                gap: 10,
+              }}
+            >
+              {labelPool.map((label) => (
+                <div
+                  key={label.id}
+                  draggable
+                  onDragStart={(e) =>
+                    e.dataTransfer.setData(
+                      "application/json",
+                      JSON.stringify(label)
+                    )
+                  }
+                  style={{
+                    background: "#fff",
+                    borderRadius: 999,
+                    padding: "8px 10px",
+                    textAlign: "center",
+                    cursor: "grab",
+                    fontWeight: 800,
+                    border: "1px solid rgba(96,94,30,0.06)",
+                  }}
+                >
+                  {label.name}
+                </div>
+              ))}
+            </div>
           </div>
         </aside>
-
-        <main className="right-panel">
-          <div className="question-header">
-            <div className="small-note">QUESTION {round}</div>
-            <h2 className="question-title">Who is this member?</h2>
-            <p className="question-sub">Select the correct name from the options below.</p>
-          </div>
-
-          <div className="answers-grid">
-            {choices.map((c, idx) => {
-              const letter = String.fromCharCode(65 + idx);
-              return (
-                <button
-                  key={c.id}
-                  className={`answer-btn ${locked ? "disabled" : ""}`}
-                  onClick={() => handleChoice(c)}
-                  disabled={locked}
-                >
-                  <span className="answer-letter">{letter}</span>
-                  <span className="answer-text">{c.name}</span>
-                </button>
-              );
-            })}
-          </div>
-
-          <div className="hr" />
-
-          <div className="controls-row">
-            <button className="btn-hint" onClick={handleHint} disabled={showHint}>💡 Use Hint (-50pts)</button>
-            <div style={{ flex: 1 }} />
-            <button className="btn-skip" onClick={handleSkip}>Skip ▶︎</button>
-          </div>
-
-          {showHint && (
-            <div className="hint-box">
-              <strong>Hint:</strong> She joined the choir last summer and loves baking cookies for Sunday school.
-            </div>
-          )}
-        </main>
-
-        <div className="floating-right">
-          <div className="score-badge">
-            <div className="score-label">CURRENT SCORE</div>
-            <div className="score-value">{score.toLocaleString()}</div>
-          </div>
-
-          <div className="timer-box">
-            <svg className="timer-ring" width="68" height="68" viewBox="0 0 68 68">
-              <g transform="translate(34,34)">
-                <circle r={R} stroke="#eee" strokeWidth="6" fill="none" />
-                <circle
-                  r={R}
-                  stroke="#f59e0b"
-                  strokeWidth="6"
-                  fill="none"
-                  strokeLinecap="round"
-                  strokeDasharray={`${C}`}
-                  strokeDashoffset={strokeDashoffset}
-                  transform="rotate(-90)"
-                />
-              </g>
-            </svg>
-            <div className="timer-digit">{secondsLeft}s</div>
-          </div>
-        </div>
-      </div>
-
-      <div className="match-footer">
-        <div className="status-message">{message}</div>
       </div>
     </div>
   );

@@ -1,333 +1,339 @@
-// src/pages/GuessFamily.jsx
-import React, { useCallback, useEffect, useRef, useState } from "react";
+import React, { useMemo, useState, useRef, useEffect } from "react";
 import members from "/src/data/mockMembers.js";
 
-/**
- * GuessFamily.jsx
- * Game:
- * - Select everyone who belongs to the target member’s family
- * - 20s timer, auto-locks when time ends
- * - Score awarded based on correct/wrong/missed selections
- * - After final round → auto redirect to landing page
- */
-
-const TOTAL_ROUNDS = 20;
-const ROUND_TIME = 20;
-const LOCK_DELAY_MS = 800;
-
-/* ---------------------- Helpers ---------------------- */
-
-function shuffle(arr) {
-  return [...arr].sort(() => Math.random() - 0.5);
+/* ---------- helpers ---------- */
+function ensureLength(arr, n) {
+  if (!arr || arr.length === 0) {
+    return Array.from({ length: n }, (_, i) => ({
+      id: 10000 + i,
+      name: `Person ${i + 1}`,
+      family: `F${Math.floor(i / 3)}`,
+      img: "",
+    }));
+  }
+  if (arr.length >= n) return arr.slice(0, n);
+  const out = [];
+  let idx = 0;
+  while (out.length < n) {
+    out.push({ ...arr[idx % arr.length] });
+    idx++;
+  }
+  return out.slice(0, n);
 }
 
-function buildGridForTarget(target, count = 9) {
-  const others = members.filter((m) => m.id !== target.id);
-  const sameFamily = others.filter((m) => m.family === target.family);
-  const diffFamily = others.filter((m) => m.family !== target.family);
+/* ---------- Component ---------- */
+export default function GuessFamilyBoard({ onHome }) {
+  /* ---------- DATA ---------- */
+  const gridMembers = useMemo(() => ensureLength(members, 12), []);
 
-  const desiredFamilyCount = Math.min(3, Math.max(1, sameFamily.length));
-  const chosenFamily = shuffle(sameFamily).slice(0, desiredFamilyCount);
-  const needed = count - chosenFamily.length;
-  const chosenDiff = shuffle(diffFamily).slice(0, needed);
+  const targetFamily = useMemo(() => {
+    const families = Array.from(new Set(gridMembers.map((m) => m.family || "F0")));
+    const sumIds = gridMembers.reduce((a, m) => a + (Number(m.id) || 0), 0);
+    return families[sumIds % families.length];
+  }, [gridMembers]);
 
-  return shuffle([...chosenFamily, ...chosenDiff]).slice(0, count);
-}
+  const familyMembers = useMemo(
+    () => gridMembers.filter((m) => m.family === targetFamily),
+    [gridMembers, targetFamily]
+  );
 
-function computeScoreForSelection(grid, target, selectedSet) {
-  const correctSet = new Set(grid.filter((g) => g.family === target.family).map((g) => g.id));
+  /* ---------- STATE ---------- */
+  const [selectedIds, setSelectedIds] = useState([]);
+  const [revealedNameId, setRevealedNameId] = useState(null);
+  const [attemptsLeft, setAttemptsLeft] = useState(6);
+  const [message, setMessage] = useState("");
+  const [lastCheckResult, setLastCheckResult] = useState(null);
 
-  let correct = 0;
-  let wrong = 0;
+  const longPressTimer = useRef(null);
+  useEffect(() => () => longPressTimer.current && clearTimeout(longPressTimer.current), []);
 
-  for (const id of selectedSet) {
-    if (correctSet.has(id)) correct++;
-    else wrong++;
+  /* ---------- DRAG ---------- */
+  function onDragStart(e, id) {
+    e.dataTransfer.setData("text/member-id", String(id));
+  }
+  function onDragOverField(e) {
+    e.preventDefault();
+  }
+  function onDropToField(e) {
+    e.preventDefault();
+    const id = Number(e.dataTransfer.getData("text/member-id"));
+    if (!id || selectedIds.includes(id)) return;
+    setSelectedIds((s) => [...s, id]);
+    setMessage("");
+    setLastCheckResult(null);
   }
 
-  const missed = Array.from(correctSet).filter((id) => !selectedSet.has(id)).length;
+  function removeSelected(id) {
+    setSelectedIds((s) => s.filter((x) => x !== id));
+    setLastCheckResult(null);
+  }
 
-  const points = Math.max(0, correct * 100 - wrong * 40 - missed * 20);
+  function revealName(id) {
+    setRevealedNameId((p) => (p === id ? null : id));
+  }
 
-  return { points, correct, wrong, missed };
-}
+  /* ---------- CHECK ---------- */
+  function checkFamily() {
+    const sel = new Set(selectedIds);
+    const fam = new Set(familyMembers.map((m) => m.id));
 
-/* ---------------------- Component ---------------------- */
+    const correct = [...sel].filter((id) => fam.has(id));
+    const wrong = [...sel].filter((id) => !fam.has(id));
+    const missing = [...fam].filter((id) => !sel.has(id));
 
-export default function GuessFamily() {
-  const [initialPool] = useState(() => shuffle(members));
-  const poolRef = useRef(initialPool);
-  const poolIndexRef = useRef(0);
-
-  const initialTarget = initialPool[0];
-
-  const [round, setRound] = useState(1);
-  const [score, setScore] = useState(0);
-
-  const [target, setTarget] = useState(initialTarget);
-  const [grid, setGrid] = useState(() => buildGridForTarget(initialTarget));
-
-  const [selectedIds, setSelectedIds] = useState(new Set());
-  const [locked, setLocked] = useState(false);
-  const [message, setMessage] = useState("");
-  const [, setShowResult] = useState(false);
-
-  const [secondsLeft, setSecondsLeft] = useState(() => ROUND_TIME);
-  const intervalRef = useRef(null);
-  const timeoutRef = useRef(null);
-
-  const mountedRef = useRef(true);
-
-  /* ---------------------- Pool rotation ---------------------- */
-
-  const nextTargetFromPool = useCallback(() => {
-    poolIndexRef.current += 1;
-
-    if (poolIndexRef.current >= poolRef.current.length) {
-      poolRef.current = shuffle(members);
-      poolIndexRef.current = 0;
+    if (wrong.length > 0) {
+      setAttemptsLeft((a) => Math.max(0, a - 1));
+      setMessage("Some selections are wrong. Try again!");
+    } else if (missing.length === 0) {
+      setMessage("Correct — family found!");
+    } else {
+      setMessage(`Missing ${missing.length} family member(s).`);
     }
 
-    return poolRef.current[poolIndexRef.current];
-  }, []);
-
-  /* ---------------------- Start new round ---------------------- */
-
-  const startNewRound = useCallback(
-    (advance = true) => {
-      if (advance) setRound((r) => Math.min(TOTAL_ROUNDS, r + 1));
-
-      setSelectedIds(new Set());
-      setLocked(false);
-      setMessage("");
-      setShowResult(false);
-
-      const newTarget = nextTargetFromPool();
-      setTarget(newTarget);
-      setGrid(buildGridForTarget(newTarget));
-      setSecondsLeft(ROUND_TIME);
-    },
-    [nextTargetFromPool]
-  );
-
-  /* ---------------------- Cleanup on unmount ---------------------- */
-
-  useEffect(() => {
-    mountedRef.current = true;
-
-    return () => {
-      mountedRef.current = false;
-      if (intervalRef.current) clearInterval(intervalRef.current);
-      if (timeoutRef.current) clearTimeout(timeoutRef.current);
-    };
-  }, []);
-
-  /* ---------------------- handleLock BEFORE onTimeUp ---------------------- */
-
-  const handleLock = useCallback(
-    (fromTimer = false) => {
-      if (locked) return;
-
-      setLocked(true);
-
-      const { points, correct, wrong, missed } =
-        computeScoreForSelection(grid, target, selectedIds);
-
-      setScore((s) => s + points);
-
-      const msg = fromTimer
-        ? `Time ended. +${points} pts — ${correct} correct, ${wrong} wrong`
-        : `Locked in: +${points} pts — ${correct} correct, ${wrong} wrong, ${missed} missed`;
-
-      setMessage(msg);
-      setShowResult(true);
-
-      timeoutRef.current = setTimeout(() => {
-        if (round >= TOTAL_ROUNDS) {
-          setMessage("Session complete 🎉");
-
-          // REDIRECT AFTER FINAL ROUND
-          timeoutRef.current = setTimeout(() => {
-            window.location.href = "/";
-          }, 1500);
-
-        } else {
-          startNewRound(true);
-        }
-
-        timeoutRef.current = null;
-      }, LOCK_DELAY_MS);
-    },
-    [grid, target, selectedIds, round, startNewRound, locked]
-  );
-
-  /* ---------------------- onTimeUp AFTER handleLock ---------------------- */
-
-  const onTimeUp = useCallback(() => {
-    setMessage("Time's up — auto-locking");
-    handleLock(true);
-  }, [handleLock]);
-
-  /* ---------------------- Timer Effect ---------------------- */
-
-  useEffect(() => {
-    if (intervalRef.current) clearInterval(intervalRef.current);
-
-    intervalRef.current = setInterval(() => {
-      setSecondsLeft((s) => {
-        if (s <= 1) {
-          clearInterval(intervalRef.current);
-          intervalRef.current = null;
-
-          if (!locked) onTimeUp();
-
-          return 0;
-        }
-        return s - 1;
-      });
-    }, 1000);
-
-    return () => {
-      if (intervalRef.current) clearInterval(intervalRef.current);
-    };
-  }, [target, onTimeUp, locked]);
-
-  /* ---------------------- Selection ---------------------- */
-
-  function toggleSelect(id) {
-    if (locked) return;
-
-    setSelectedIds((prev) => {
-      const next = new Set(prev);
-      if (next.has(id)) next.delete(id);
-      else next.add(id);
-      return next;
-    });
+    setLastCheckResult({ correct, wrong, missing });
   }
 
-  /* ---------------------- Skip ---------------------- */
-
-  function handleSkip() {
-    if (locked) return;
-
-    setMessage("Skipped");
-    setLocked(true);
-
-    timeoutRef.current = setTimeout(() => {
-      if (round >= TOTAL_ROUNDS) {
-        setMessage("Session complete 🎉");
-
-        timeoutRef.current = setTimeout(() => {
-          window.location.href = "/";
-        }, 1500);
-
-      } else {
-        startNewRound(true);
-      }
-
-      timeoutRef.current = null;
-    }, 300);
+  function revealAll() {
+    setSelectedIds(familyMembers.map((m) => m.id));
+    setMessage("Family revealed");
   }
 
-  /* ---------------------- Derived UI ---------------------- */
+  /* ---------- STYLES ---------- */
+  const pageStyle = {
+    height: "100vh",
+    background: "linear-gradient(180deg,#fffaf3,#fff6ec)",
+    display: "flex",
+    flexDirection: "column",
+    fontFamily: "Inter, system-ui",
+    color: "#1f2937",
+  };
 
-  const progressPercent = Math.round(((round - 1) / TOTAL_ROUNDS) * 100);
-
-  /* ---------------------- Render ---------------------- */
-
+  /* ---------- RENDER ---------- */
   return (
-    <div className="guess-family-page">
+    <div style={pageStyle}>
       {/* HEADER */}
-      <div className="gf-top">
-        <div className="gf-back">← Church Picnic Games</div>
-
-        <div className="gf-header-pill">
-          <div className="gf-left">
-            <div className="pill-item">
-              <div className="pill-label">CURRENT ROUND</div>
-              <div className="pill-value">
-                {Math.min(round, TOTAL_ROUNDS)} of {TOTAL_ROUNDS}
-              </div>
-            </div>
+      <header
+        style={{
+          height: 88,
+          padding: "10px 22px",
+          display: "flex",
+          justifyContent: "space-between",
+          alignItems: "center",
+          borderBottom: "1px solid rgba(96,94,30,0.04)",
+        }}
+      >
+        <div style={{ display: "flex", alignItems: "center", gap: 12 }}>
+          <div
+            onClick={onHome}
+            style={{
+              width: 46,
+              height: 46,
+              borderRadius: 999,
+              background: "linear-gradient(180deg,#f59e0b,#f97316)",
+              display: "flex",
+              alignItems: "center",
+              justifyContent: "center",
+              color: "#fff",
+              fontWeight: 900,
+              cursor: "pointer",
+            }}
+          >
+            ⛪
           </div>
 
-          <div className="gf-center">
-            <div className="pill-value-big">{score}</div>
-            <div className="pill-label">SCORE</div>
-          </div>
-
-          <div className="gf-right">
-            <div className="pill-timer">
-              <div className="timer-bar-outer">
-                <div
-                  className="timer-bar-inner"
-                  style={{ width: `${(secondsLeft / ROUND_TIME) * 100}%` }}
-                />
-              </div>
-              <div className="high-score">High Score: 450</div>
+          <div>
+            <div style={{ fontWeight: 900, fontSize: 18 }}>Guess the Family</div>
+            <div style={{ fontSize: 12, color: "#6b7280" }}>
+              Drag & drop photos to form a family
             </div>
           </div>
         </div>
-      </div>
 
-      {/* MAIN */}
-      <div className="gf-main">
-        <div className="gf-target">
-          <div className="target-avatar">
-            <img src={target?.img} alt={target?.name} />
-            <div className="target-badge">🔍</div>
-          </div>
-
-          <h2 className="gf-title">
-            Who belongs to <span className="target-name">{target?.name}</span>?
-          </h2>
-          <p className="gf-sub">Select her family members from the crowd below.</p>
+        <div style={{ textAlign: "right" }}>
+          <div style={{ fontSize: 12, color: "#6b7280" }}>Target family</div>
+          <div style={{ fontWeight: 900 }}>{targetFamily}</div>
         </div>
+      </header>
 
-        <div className="gf-grid">
-          {grid.map((person) => {
-            const isSelected = selectedIds.has(person.id);
-            const isCorrect = person.family === target.family;
-            const showAsCorrect = locked && isCorrect;
-            const showAsWrong = locked && !isCorrect && isSelected;
+      {/* BODY */}
+      <div style={{ flex: 1, display: "flex", gap: 24, padding: "16px 22px" }}>
+        {/* LEFT */}
+        <div style={{ flex: 1, display: "flex", flexDirection: "column", gap: 16 }}>
+          {/* DROP ZONE */}
+          <div
+            onDragOver={onDragOverField}
+            onDrop={onDropToField}
+            style={{
+              height: 110,
+              borderRadius: 12,
+              border: "2px dashed rgba(159,120,60,0.25)",
+              background: "#fffaf0",
+              padding: 12,
+              display: "flex",
+              alignItems: "center",
+              gap: 10,
+            }}
+          >
+            {selectedIds.length === 0 && (
+              <div style={{ color: "#6b7280", fontWeight: 700 }}>
+                Drop photos here
+              </div>
+            )}
+            {selectedIds.map((id) => {
+              const m = gridMembers.find((x) => x.id === id);
+              return (
+                <div key={id} style={{ position: "relative" }}>
+                  <div
+                    onClick={() => revealName(id)}
+                    style={{
+                      width: 88,
+                      height: 66,
+                      borderRadius: 8,
+                      background: "#fff",
+                      display: "flex",
+                      alignItems: "center",
+                      justifyContent: "center",
+                      cursor: "pointer",
+                    }}
+                  >
+                    {m?.img ? (
+                      <img
+                        src={m.img}
+                        alt={m.name}
+                        style={{ width: "100%", height: "100%", objectFit: "cover" }}
+                      />
+                    ) : (
+                      <div style={{ color: "#6b7280" }}>{m?.name}</div>
+                    )}
+                  </div>
 
-            return (
-              <button
-                key={person.id}
-                className={`gf-card ${isSelected ? "selected" : ""} ${
-                  showAsCorrect ? "correct" : ""
-                } ${showAsWrong ? "wrong" : ""}`}
-                onClick={() => toggleSelect(person.id)}
-                disabled={locked}
-              >
-                <div className="gf-card-inner">
-                  <img src={person.img} alt={person.name} />
-                  {isSelected && <div className="checkmark">✓</div>}
+                  <button
+                    onClick={() => removeSelected(id)}
+                    style={{
+                      position: "absolute",
+                      top: -6,
+                      right: -6,
+                      borderRadius: 999,
+                      border: "none",
+                      background: "#fff",
+                      cursor: "pointer",
+                    }}
+                  >
+                    ✕
+                  </button>
                 </div>
-                <div className="gf-name">{person.name.split(" ")[0]}</div>
-              </button>
-            );
-          })}
-        </div>
+              );
+            })}
+          </div>
 
-        <div className="gf-controls">
-          <button className="btn-ghost" onClick={handleSkip} disabled={locked}>
-            ⏭ Skip
-          </button>
+          {/* 4 × 3 GRID */}
+          <div
+            style={{
+              flex: 1,
+              display: "grid",
+              gridTemplateColumns: "repeat(4, 1fr)",
+              gridTemplateRows: "repeat(3, 1fr)",
+              gap: 20,
+            }}
+          >
+            {gridMembers.map((m) => (
+              <div
+                key={m.id}
+                draggable={!selectedIds.includes(m.id)}
+                onDragStart={(e) => onDragStart(e, m.id)}
+                onClick={() => revealName(m.id)}
+                style={{
+                  background: "#fff",
+                  borderRadius: 12,
+                  padding: 10,
+                  display: "flex",
+                  flexDirection: "column",
+                  justifyContent: "space-between",
+                  cursor: "grab",
+                }}
+              >
+                {m.img ? (
+                  <img
+                    src={m.img}
+                    alt={m.name}
+                    style={{
+                      width: "100%",
+                      height: 84,
+                      objectFit: "cover",
+                      borderRadius: 8,
+                    }}
+                  />
+                ) : (
+                  <div
+                    style={{
+                      height: 84,
+                      display: "flex",
+                      alignItems: "center",
+                      justifyContent: "center",
+                      color: "#6b7280",
+                    }}
+                  >
+                    {m.name}
+                  </div>
+                )}
 
-          <button className="btn-lock" onClick={() => handleLock(false)} disabled={locked}>
-            🔒 Lock in Answer
-          </button>
-        </div>
+                <div style={{ fontWeight: 800, fontSize: 13 }}>
+                  {m.name.split(" ")[0]}
+                </div>
 
-        <div className="gf-footer">
-          <div className="gf-progress">
-            <div className="progress-bar">
-              <div className="progress-fill" style={{ width: `${progressPercent}%` }} />
-            </div>
-            <div className="status-text">{message}</div>
+                {revealedNameId === m.id && (
+                  <div style={{ fontSize: 12, fontWeight: 800 }}>
+                    {m.name}
+                  </div>
+                )}
+              </div>
+            ))}
           </div>
         </div>
+
+        {/* RIGHT */}
+        <aside style={{ width: 280, display: "flex", flexDirection: "column", gap: 12 }}>
+          <button
+            onClick={checkFamily}
+            style={{
+              background: "linear-gradient(90deg,#f59e0b,#f97316)",
+              color: "#fff",
+              border: "none",
+              padding: "12px",
+              borderRadius: 12,
+              fontWeight: 900,
+              cursor: "pointer",
+            }}
+          >
+            Check Family
+          </button>
+
+          <button
+            onClick={revealAll}
+            style={{
+              background: "#fff",
+              border: "1px solid rgba(96,94,30,0.06)",
+              padding: "12px",
+              borderRadius: 12,
+              cursor: "pointer",
+            }}
+          >
+            Reveal
+          </button>
+
+          <div style={{ fontWeight: 800 }}>Attempts left: {attemptsLeft}</div>
+
+          {message && (
+            <div
+              style={{
+                fontWeight: 800,
+                color: message.includes("Correct") ? "#10b981" : "#ef4444",
+              }}
+            >
+              {message}
+            </div>
+          )}
+        </aside>
       </div>
     </div>
   );

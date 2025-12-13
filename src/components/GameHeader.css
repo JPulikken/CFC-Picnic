@@ -1,0 +1,41 @@
+.game-header {
+  display: flex;
+  align-items: center;
+  gap: 16px;
+  padding: 20px 24px;
+  background: #fffaf3; /* same warm background */
+  border-bottom: 1px solid #f1e6d8;
+}
+
+/* Orange circular logo */
+.logo-circle {
+  width: 56px;
+  height: 56px;
+  background: #f2993a; /* ORANGE CIRCLE */
+  border-radius: 50%;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 24px;
+  cursor: pointer;
+  transition: transform 0.2s ease, box-shadow 0.2s ease;
+}
+
+.logo-circle:hover {
+  transform: scale(1.05);
+  box-shadow: 0 6px 16px rgba(242, 153, 58, 0.35);
+}
+
+/* Text */
+.header-text h1 {
+  margin: 0;
+  font-size: 22px;
+  font-weight: 700;
+  color: #1f2937;
+}
+
+.header-text p {
+  margin: 4px 0 0;
+  font-size: 14px;
+  color: #6b7280;
+}
